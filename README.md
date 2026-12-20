@@ -1,142 +1,93 @@
-# 3D Printing
+# 3D Printing SolidCraft Skill
 
-**One shot from Prompt-to-Print.**
+**Prompt → SolidCraft-measured, FDM-ready 3D print.**
 
-Describe the part you want in a sentence. Get back an OpenSCAD model, rendered images, stl file and
-a 3mf file ready to open and hit print.
+A cross-agent Agent Skill that designs parametric, FDM-print-optimized 3D models on top of the [**SolidCraft MCP**](https://github.com/tangency-labs/solidcraft) CAD server — then runs a pre-declared measurement gate and packages a settings-baked Bambu Studio 3MF before hand-off.
 
-## Try it
+Works out of the box in **Claude Code**, **OpenClaw**, and **OpenAI Codex** as a standard Agent Skill (`SKILL.md` + reference files).
 
+> **This is a fork of [`wilsonwaters/3d-printing`](https://github.com/wilsonwaters/3d-printing)**, adapted from an OpenSCAD- and Claude-specific plugin into an agent-agnostic, SolidCraft-based QC skill. See [What changed in this fork](#what-changed-in-this-fork) for the full diff summary, and [LICENSE](LICENSE) for the upstream MIT copyright.
+
+## What the skill does
+
+Pairs with SolidCraft's own official skills (`solidcraft-modeling`, `solidcraft-checking`, `solidcraft-editing`) to provide the layer SolidCraft doesn't ship:
+
+1. **Pre-build prompt dimensional-consistency audit.** Every dimension from the prompt is tabled (name / value / source) and stack-ups are closed (wall + clearance + component + clearance + wall = outer) before any CAD call. Hardware fit (heat-set inserts, fasteners, bearings) is matched to the real part's spec. Build volume is checked.
+2. **Explicit, measurable dimensions.** Every dimension is a named parameter with a literal mm value. Derived values are one-line arithmetic of named parameters, with the resulting literal stated inline. No opaque formulas.
+3. **Pre-declared check list + post-build measurement gate.** The checks are written *before* the build (`# | critical dimension | expected | tolerance | SolidCraft MCP tool`). After the build, every row is measured through SolidCraft (`measure`, `inspect_design`, `body_topology`, interference / clearance check), with `expected / measured / pass-fail` reported per row. Universal guards: one body per printed part, flat face on Z = 0, bounding box inside the build volume, every wall ≥ the material minimum. Screenshots are user courtesy only; they never count as checks.
+4. **FDM engineering reference.** Printer specs (Bambu Lab P1S default: 0.4 mm nozzle, 256×256×256 mm build volume, 18×28 mm front-left exclusion), material rules for PLA / PETG / ABS / ASA / TPU 95A, support-free design patterns, tolerance / clearance tables, heat-set insert and fastener patterns, mechanical patterns (gears, snap-fits, hinges, bearings).
+5. **Bambu 3MF packaging** via `make-bambu-3mf.py`: takes the STL (or geometry 3MF) that SolidCraft's `export` writes, wraps it in a Bambu Studio project 3MF with the user's named system presets bound and the model's overrides flagged. No manual settings entry in Bambu Studio — open and press Print.
+
+## How it pairs with SolidCraft's official skills
+
+| What | Owner | Why |
+|---|---|---|
+| CAD command syntax (`solidcraft-modeling`, `solidcraft-checking`, `solidcraft-editing`) | [tangency-labs/solidcraft](https://github.com/tangency-labs/solidcraft) | Authoritative; upstream SolidCraft updates own this, so this fork never breaks when they ship a new release |
+| FDM design rules (walls, overhangs, teardrop holes, EF compensation, orientation) | This skill | SolidCraft deliberately doesn't enforce DfM |
+| Material rules (PLA / PETG / ABS / ASA / TPU: tolerances, shrinkage, wall minimums) | This skill | SolidCraft has no material model |
+| Prompt dimensional-consistency audit | This skill | A human / agent discipline on top of the CAD |
+| Pre-declared check list + measurement gate | This skill | SolidCraft's measurement tools answer questions; this skill decides which to ask |
+| Bambu project 3MF packaging | This skill (`make-bambu-3mf.py`) | SolidCraft exports mesh/STEP, not a slicer project |
+
+Load SolidCraft's own skills alongside this one — their descriptions trigger on CAD-building prompts, this skill's description triggers on 3D-printing / FDM / bracket / enclosure / STL / 3MF / Bambu / PLA / PETG / ABS / ASA / TPU prompts. Both load in parallel.
+
+See [`skills/3d-print-designer/solidcraft-mcp-reference.md`](skills/3d-print-designer/solidcraft-mcp-reference.md) for the full MCP capability boundary.
+
+## Install
+
+The skill directory is a self-contained `SKILL.md` + reference files, in the standard Agent Skills format. Install by copying the skill directory into your agent's skills folder.
+
+### Claude Code (CLI, VS Code, JetBrains)
+
+```bash
+git clone https://github.com/drvillo/3d-printing-solidcraft-skill.git
+cp -r 3d-printing-solidcraft-skill/skills/3d-print-designer ~/.claude/skills/
 ```
-I would like to use the /3d-print-designer skill to make a functional rain gauge:
-- The gauge should be an "old style" mechanical dial, like a water or power meter dial with 4 dials with numbers 0-9 so we can record from 1 to 9999
-- It should have a reset mechanism/button
-- It should measure in mm of rain
-- It should have a tipping bucket mechanism to mechanically turn the dials
-- The collector should be a round inverted bucket type.
-- The collector should be whatever size is most commonly used for rain guages if there is a standard, but I would suggest about 150mm round diametrer
-- The tipper should be calibrated to the bucket diameter/area so 10mm of falling rain equates to 10mm on the dials
+
+### OpenClaw / OpenAI Codex / any Agent-Skills-compatible host
+
+```bash
+git clone https://github.com/drvillo/3d-printing-solidcraft-skill.git
+mkdir -p ~/.agents/skills
+cp -r 3d-printing-solidcraft-skill/skills/3d-print-designer ~/.agents/skills/
 ```
 
-![Mechanical rain gauge designed from the prompt above](3d-models/Mechanical%20Rain%20Gauge%20Opus5.0%20v2/img/assembly.png)
+### Prerequisite: SolidCraft MCP server
 
-That prompt produced the parametric model, rendered images, a build guide, and a set of Bambu .3mf
-files with layer height, walls, infill and supports baked in — five print jobs,
-plus per-part files if you'd rather print one at a time. It picked the WMO
-standard 200 cm² collector over the suggested 150 mm, calibrated the tipping
-bucket at 10 mL a chamber so one dial count is exactly 1 mm of rain, and got
-every part printing with no supports — see
-[the full project](3d-models/Mechanical%20Rain%20Gauge%20Opus5.0%20v2/).
+The skill calls SolidCraft's MCP server for every CAD and measurement operation. Install from <https://github.com/tangency-labs/solidcraft>, then either:
 
-Other examples:
+```bash
+# Headless (CI, scripted design)
+solidcraft-cli mcp
 
-- "Design a wall-mounted bracket for a 1kg filament spool"
-- "Create a snap-fit enclosure for a Raspberry Pi 4"
-- "Design a parametric cable management clip"
-- "Make a gear train with a 3:1 reduction ratio"
-- "Design a plug that mounts an M8 caster wheel into an 18mm steel tube"
-- "Make an acoustic diffuser tile for my wall"
+# or GUI-attached (live interactive design)
+solidcraft --control 7878
+solidcraft-cli mcp --connect 127.0.0.1:7878
+```
+
+Register that MCP server with your agent (per-host MCP config). Load SolidCraft's own `solidcraft-modeling` / `solidcraft-checking` / `solidcraft-editing` skills too — they own the CAD command syntax.
+
+### Optional: `make-bambu-3mf.py`
+
+Python 3.8+ with the standard library. No pip installs. Bambu Studio is **not required** on the design machine — `make-bambu-3mf.py` carries the identity of every official Bambu printer preset.
 
 ## How it works
 
-1. **You describe the part** — one sentence is enough but more detail is better.
-2. **It asks which printer you have.** Specs for 20+ models are built in (Bambu
-   Lab X1C / P1S / P1P / A1 / A1 Mini, Prusa MK4S / MK3S+ / XL / Core One,
-   Creality K1 / Ender 3, Voron 2.4 / Trident / 0.2, Elegoo, Ankermake, Ratrig).
-   Build volume, nozzle, layer range and material support constrain the design
-   from there. Unknown printer? It asks for the specs it needs.
-3. **It picks a material** — PLA, PETG or ABS, filtered by what your printer can
-   actually run, and applies the design rules for that material.
-4. **It designs for your printer** — support-free by default, oriented so loads
-   run along the layer plane, with the tolerances your machine can hold.
-5. **You get printable files** — the scad source, rendered images, and a stl mesh
-   ready to slice. Bambu Lab machines get the full treatment for now: a Bambu
-   Studio project `.3mf` with layer height, walls, infill and supports already
-   applied, so you open it and hit Print. Other printers get an STL plus a
-   print-settings header to paste into your slicer; more printer-specific
-   formats to come.
+1. **The user describes the part** — one sentence is enough, more detail is better.
+2. **The skill asks which printer** if it isn't named (defaults to Bambu Lab P1S: 0.4 mm nozzle, 256×256×256 mm). Specs for 20+ machines are built in (Bambu Lab X1C / P1S / P1P / A1 / A1 Mini, Prusa MK4S / MK3S+ / XL / Core One, Creality K1 / Ender 3, Voron 2.4 / Trident / 0.2, Elegoo, Ankermake, Ratrig).
+3. **The skill picks a material** — PLA, PETG, ABS, ASA or TPU 95A, filtered by what the printer can actually run, and loads only that material's reference file.
+4. **Prompt dimensional audit.** Before any CAD call, every dimension from the prompt is tabled, stack-ups are closed, hardware is matched, build volume is checked. Conflicts and missing fit-critical dimensions stop the build and surface as questions.
+5. **The skill writes the check list** — critical dimensions, expected values, tolerances, and the SolidCraft MCP tool that measures each.
+6. **The skill designs in SolidCraft** — using `solidcraft-modeling` / `solidcraft-editing` for the CAD syntax, modelling every part in print orientation on Z = 0, with explicit named parameters at literal mm values.
+7. **Export the deliverables** — SolidCraft's `export` writes STL / 3MF / STEP. On a Bambu Lab printer, `make-bambu-3mf.py --mesh <stl>` wraps the mesh in a settings-baked Bambu Studio project 3MF.
+8. **Post-build measurement gate** — every row of the pre-declared check list is measured through SolidCraft; universal guards (one body, flat Z = 0 face, bounding box, min wall) are checked; `clash_*` pairs must report empty overlap. Nothing is declared done while any row fails.
+9. **Design review** — a fresh-eyes pass over the geometry via SolidCraft `screenshot` renders, triaging qualitative issues and verifying shape, mechanism and FDM-rule compliance. Any reviewer model the host agent provides works; no hard-coded sub-agent model.
 
-## AI Skills
-
-| Skill | Description | Frameworks |
-|-------|-------------|------------|
-| [3d-print-designer](#3d-print-designer) | Designs parametric, FDM-optimized OpenSCAD models with material selection, print orientation, and structural optimization | Claude Code, Claude Desktop, Cursor, Windsurf, Copilot, Cline |
-
-## 3d-print-designer
-
-An AI skill that designs and generates parametric OpenSCAD (.scad) models optimized for FDM printing. It handles:
-
-- **Printer configuration** — auto-detects specs from 20+ known printer models
-- **Material selection** — PLA, PETG, ABS with material-specific design rules
-- **Support-free design** — 9 techniques to eliminate supports (chamfers, teardrop holes, part splitting, etc.)
-- **Structural optimization** — wall thickness, infill, ribs, layer adhesion
-- **Mechanical features** — gears, snap-fits, living hinges, and print-proven fastener rules (heat-set inserts, captive nuts, self-tap holes)
-- **Design review** — 45-item checklist covering geometry, printability, and assembly
-- **Print-ready export** — STL/3MF, plus settings-baked-in Bambu Studio project files
-
-### Install
-
-Pick the section that matches the app you run Claude in. Claude Code installs the skill as a **plugin**; the Claude **Desktop and web chat apps** install it from a **ZIP** instead — they don't use Claude Code plugins.
-
-#### Claude Code (CLI, VS Code, JetBrains)
-
-**Plugin marketplace** (recommended):
-```
-/plugin marketplace add wilsonwaters/3d-printing
-/plugin install 3d-print-designer
-```
-
-**Manual copy:**
-```bash
-git clone https://github.com/wilsonwaters/3d-printing.git
-cp -r 3d-printing/.claude/skills/3d-print-designer ~/.claude/skills/
-```
-
-#### Claude Desktop & claude.ai
-
-The desktop and web chat apps install skills from a ZIP — they can't add a Claude Code plugin marketplace.
-
-1. Download [`3d-print-designer.zip`](https://github.com/wilsonwaters/3d-printing/releases/latest/download/3d-print-designer.zip) from the [latest release](https://github.com/wilsonwaters/3d-printing/releases/latest).
-2. In Claude, go to **Customize → Skills → Create skill → Upload a skill** and select the ZIP.
-
-> **Enable code execution first.** Skills require code execution to be turned on. On Free / Pro / Max, enable it under **Settings → Capabilities**. On Team / Enterprise, an admin must enable it under **Organization settings → Skills**.
-
-#### Cursor
-
-```bash
-curl -o .cursor/rules/3d-print-designer.mdc \
-  https://raw.githubusercontent.com/wilsonwaters/3d-printing/main/adapters/3d-print-designer/cursor/3d-print-designer.mdc
-```
-
-#### Windsurf
-
-```bash
-curl -o .windsurf/rules/3d-print-designer.md \
-  https://raw.githubusercontent.com/wilsonwaters/3d-printing/main/adapters/3d-print-designer/windsurf/3d-print-designer.md
-```
-
-#### GitHub Copilot
-
-```bash
-curl -o .github/copilot-instructions.md \
-  https://raw.githubusercontent.com/wilsonwaters/3d-printing/main/adapters/3d-print-designer/copilot/3d-print-designer.md
-```
-
-#### Cline
-
-```bash
-curl -o .cline/rules/3d-print-designer.md \
-  https://raw.githubusercontent.com/wilsonwaters/3d-printing/main/adapters/3d-print-designer/cline/3d-print-designer.md
-```
-
-### Printer support
-
-Printer specs constrain every design decision, so the skill asks which machine
-you're on before it writes any geometry. It ships with profiles for:
+## Printer support
 
 | Brand | Models |
-|-------|--------|
-| **Bambu Lab** | X1 Carbon / X1C, P1S, P1P, A1, A1 Mini |
+|---|---|
+| **Bambu Lab** (default: P1S) | X1 Carbon / X1C, P1S, P1P, A1, A1 Mini |
 | **Prusa** | MK4S / MK4, MK3S+ / MK3S, XL (single & multi-tool), Core One |
 | **Creality** | K1C, K1 / K1 Max, Ender 3 V3 / V3 SE / V3 KE, Ender 3 / Pro / V2 |
 | **Voron** | 2.4, Trident, 0.2 |
@@ -144,82 +95,44 @@ you're on before it writes any geometry. It ships with profiles for:
 | **Ankermake** | M5 / M5C |
 | **Ratrig** | V-Core 4 |
 
-Each entry carries build volume, nozzle sizes, max hotend and bed temps,
-enclosure, extruder type, multi-material and material caveats. Anything not
-listed falls back to a short spec questionnaire.
+Each entry carries build volume, nozzle sizes, max hotend and bed temps, enclosure, extruder type, multi-material and material caveats. Anything not listed falls back to a short spec questionnaire.
 
-### Bambu 3MF export — open and press Print
+## Bambu 3MF export — open and press Print
 
-For **Bambu Lab** printers the skill generates a Bambu Studio *project* `.3mf`
-rather than a bare mesh. A plain STL or geometry-only 3MF drops onto the plate
-with your slicer defaults; a project 3MF carries the configuration with it, so
-layer height, wall count, infill, infill pattern and supports come back exactly
-as the model was designed for.
+For Bambu Lab printers the skill generates a Bambu Studio *project* `.3mf` from the STL that SolidCraft exports. A plain STL or geometry-only 3MF drops onto the plate with slicer defaults; a project 3MF carries the configuration with it, so layer height, wall count, infill, infill pattern and supports come back exactly as the model was designed for.
 
-It's built by the bundled `make-bambu-3mf.py` (Python 3.8+, standard library
-only — no pip installs) and binds your own installed Bambu system presets by
-name, so you don't get the "customized preset" G-code warning. Filament stays
-your choice unless you ask for it to be baked in too. It works without Bambu
-Studio installed (it carries the identity of every official Bambu printer
-preset), and it checks each file it writes by re-importing it through lib3mf.
+It's built by the bundled `make-bambu-3mf.py` (Python 3.8+, standard library only — no pip installs) and binds the user's own installed Bambu system presets by name, so there's no "customized preset" G-code warning. Filament stays the user's choice unless they ask for it to be baked in too. It works without Bambu Studio installed (it carries the identity of every official Bambu printer preset), and it self-verifies the written 3MF through lib3mf.
 
-This is Bambu Studio / OrcaSlicer specific — PrusaSlicer, Cura and others don't
-read the settings-in-3MF format, so for those the skill hands off an STL plus a
-PRINT SETTINGS header to enter once.
+This is Bambu Studio / OrcaSlicer specific — PrusaSlicer, Cura and others don't read the settings-in-3MF format, so for those the skill hands off an STL plus the print settings from the design notes for manual entry.
 
-More example prompts are at the [top of this README](#try-it).
+## What changed in this fork
 
-## 3D Models
+Adapted from upstream `wilsonwaters/3d-printing`:
 
-Parametric OpenSCAD models in the [3d-models/](3d-models/) directory — each one
-designed from a prompt with this skill.
+**Kept**
+- MIT LICENSE + upstream copyright (Wilson Waters, 2026).
+- End-to-end design workflow scaffolding (requirements → design → build → verify → export / slice).
+- FDM engineering reference docs: printer configuration (Bambu Lab P1S, 0.4 mm nozzle, 256×256×256 mm cleanly supported), FDM design rules, tolerance / clearance guidance, structural / fastener / heat-set insert guidance.
+- Material references for PLA, PETG, ABS (OpenSCAD-specific snippets stripped; engineering content preserved).
+- `make-bambu-3mf.py` and its `--mesh` entry point (now the default path, consuming SolidCraft STL / 3MF exports).
 
-## Adding a pattern
+**Stripped**
+- OpenSCAD-specific reference docs (`openscad-reference.md`), CLI calls, `.scad` templates, OpenSCAD-only verification scripts (`verify-model.py`, `verification.md`).
+- Claude-specific model names (`sonnet`, `fable`, `opus`), Claude-only sub-agent review patterns, the pattern-proposal issue draft flow, and the Claude Code plugin manifest.
+- The OpenSCAD-based eval harness (`evals/`), the OpenSCAD design example projects (`3d-models/`, preserved in git history), and the framework adapter outputs (`adapters/`, which are a Claude Code → other-framework artifact; the standard Agent Skills format now works directly across agents).
 
-Patterns hold the skill's specialised mechanical knowledge, one topic per file, loaded only when a design needs it: `.claude/skills/3d-print-designer/pattern-<name>.md`. [`pattern-fasteners.md`](.claude/skills/3d-print-designer/pattern-fasteners.md) is the first. Users propose new patterns, or new evidence for an existing one, with the **Pattern proposal** issue form (label `pattern`). The skill offers to draft that issue only when a session produced a print result it didn't already know.
+**Added**
+- [`solidcraft-mcp-reference.md`](skills/3d-print-designer/solidcraft-mcp-reference.md): how to start SolidCraft's MCP (headless and GUI-attached modes), which MCP capabilities this skill uses (`measure`, `inspect_design`, `body_topology`, interference / clearance check, `screenshot`, STL / 3MF / STEP export), and the explicit boundary of what SolidCraft **does not** do (no FDM DfM, no material rules, no prompt audit, no Bambu packaging) — which is why this skill exists. Also makes clear that SolidCraft's own official skills remain the authoritative source of truth for CAD command syntax.
+- [`material-tpu.md`](skills/3d-print-designer/material-tpu.md) and [`material-asa.md`](skills/3d-print-designer/material-asa.md): TPU 95A (bumpers, gaskets, feet, flex grips, interference-fit sleeves) and ASA (outdoor / UV / heat resistant parts), matching the depth and style of the existing PLA / PETG / ABS files.
+- Core QC guardrails folded directly into `SKILL.md`: the pre-build prompt dimensional-consistency audit (Step 3), the explicit-named-literal-mm discipline, the pre-declared check table, and the post-build SolidCraft measurement gate.
 
-To turn an issue into a pattern:
+See the pull request description for the full file-by-file change log.
 
-1. **Check the bar.** It's a reusable interface or technique; a real print result or a measurement backs it; it gives numbers or a rule a capable model wouldn't produce unaided, or contradicts the skill; and no pattern covers it yet. Evidence for an existing pattern is a new row in that pattern's Evidence table.
-2. **Write the file** from the template below, in the skill directory itself: `build-adapters.py` and `footprint.py` don't look in subfolders. Aim for about 1-1.5k tokens.
-3. **Gate the modules.** Make each module a `part` in a scratch `.scad`, with a `clash_*` part for any mating pair, and run `verify-model.py` on it.
-4. **Wire it in.** Add one line to the Patterns list in `SKILL.md` (the trigger and the file) and a profile to `evals/footprint-profiles.json`. Move any overlapping text out of the other reference files, so each fact is stated once.
-5. **Measure it.** Run `python evals/bench/footprint.py`, then an A/B with `evals/bench/run.py` on a case that needs the pattern (see [`evals/README.md`](evals/README.md)). Commit the footprint baseline (`--update`) and `evals/history/` with the change.
+## Repository layout
 
-```markdown
-# Pattern: <name>
-
-**Use when:** <one line naming the trigger, e.g. "the design takes a screw, bolt, threaded stem, nut or insert">
-
-## Choose
-<a short decision table: the options, against the few criteria that decide between them>
-
-## Rules
-<only what is decisive for FDM; nothing a capable model already knows>
-
-## Evidence
-| Value | Printer, nozzle | Material | Result | Status | Source | Date |
-|---|---|---|---|---|---|---|
-<Status is **proven**, **failed** or **designed, not printed**. Anything not measured here, such as values
-from published tables, is **typical**. Source is a `3d-models/` folder or an issue link.>
-
-## Modules
-<OpenSCAD modules that pass the gate, with the asserts or test coupon that check them>
-```
-
-## Building Skill Artifacts
-
-Two artifacts are generated from the Claude Code skill source by the [Build Skill Artifacts](.github/workflows/build-skill-artifacts.yml) workflow, which runs automatically when skill files change on `main` (and can be triggered manually):
-
-- **Framework adapters** (`adapters/`) — single-file versions for Cursor, Windsurf, Copilot, and Cline, committed back to the repo.
-- **Installable skill ZIP** — `3d-print-designer.zip`, published as an asset on the [latest release](https://github.com/wilsonwaters/3d-printing/releases/latest) for upload to Claude Desktop / claude.ai.
-
-To build either locally:
-```bash
-python scripts/build-adapters.py    # adapters/
-python scripts/build-skill-zip.py   # dist/*.zip
-```
+- [`skills/3d-print-designer/`](skills/3d-print-designer/) — the Agent Skill: `SKILL.md`, reference files, `make-bambu-3mf.py`.
+- [`LICENSE`](LICENSE) — MIT, upstream copyright preserved.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). Copyright © 2026 Wilson Waters (upstream); adapted in this fork.
